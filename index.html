@@ -657,7 +657,6 @@ function renderContact() {
       <form id="cform" novalidate style="display:grid;gap:14px;margin-top:22px">
         <label>First name<input type="text" id="f-name" autocomplete="given-name" required value="${esc(c.name)}"></label>
         <label>Email address<input type="email" id="f-email" autocomplete="email" required value="${esc(c.email)}"></label>
-        <label>Phone number (optional)<input type="tel" id="f-phone" autocomplete="tel" value="${esc(c.phone)}"></label>
         <label>Business name (optional)<input type="text" id="f-company" autocomplete="organization" value="${esc(c.company)}"></label>
         <p id="ferr" role="alert" style="color:#FF8A8A;font-weight:600;margin:0;min-height:1em"></p>
         <div class="nav" style="margin-top:0">
@@ -673,7 +672,6 @@ function renderContact() {
     e.preventDefault();
     c.name = document.getElementById("f-name").value.trim();
     c.email = document.getElementById("f-email").value.trim();
-    c.phone = document.getElementById("f-phone").value.trim();
     c.company = document.getElementById("f-company").value.trim();
     const err = document.getElementById("ferr");
     if (!c.name) { err.textContent = "Please enter your first name."; return; }
