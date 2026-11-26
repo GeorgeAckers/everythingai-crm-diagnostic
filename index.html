@@ -435,8 +435,10 @@ const CONFIG = {
   bookingUrl: "https://georgeackers.github.io/everythingai-landing/#calendar",   // the landing page's booking calendar
   bookingLabel: "Book My Free Call",
   calculatorUrl: "https://georgeackers.github.io/everythingai-revenue-calculator/",  // optional link to the revenue calculator site
-  collectContact: false,           // set true to ask for name + email before results (needs webhookUrl)
-  webhookUrl: ""                   // Zapier / Make / GoHighLevel / n8n webhook to receive submissions
+  collectContact: true,            // ask for name, email, phone + business before showing results
+  supabaseUrl: "https://ccraoamkqgtzdafsyduc.supabase.co",          // where leads are saved (your private CRM reads them)
+  supabaseAnonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNjcmFvYW1rcWd0emRhZnN5ZHVjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2OTE0MTcsImV4cCI6MjExMTI2NzQxN30.DcjNeI0_a1LaKbAUvVcAy4G09vNF_B-6n2XKWPl7PDw", // public "anon" key: it can only ADD leads, never read them
+  webhookUrl: ""                   // optional extra: Zapier / Make / GoHighLevel webhook
 };
 /* ======================================================== */
 const CATS = {
@@ -588,7 +590,7 @@ const QUESTIONS = [
 ];
 
 const app = document.getElementById("app");
-const state = { step: 0, answers: {}, contact: { name: "", email: "", company: "" }, interacted: false };
+const state = { step: 0, answers: {}, contact: { name: "", email: "", phone: "", company: "" }, interacted: false };
 const SCORED = QUESTIONS.filter(q => !q.profile);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const tick = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
@@ -650,18 +652,19 @@ function renderContact() {
       <div class="progress-row"><span>Almost done</span><span>100%</span></div>
       <div class="bar"><i style="width:100%"></i></div>
       <div class="qcat">Your results are ready</div>
-      <h2 class="qtext" style="margin-bottom:8px">Where should we send your breakdown?</h2>
+      <h2 class="qtext" style="margin-bottom:8px">Who should we prepare this breakdown for?</h2>
       <p style="color:var(--text-muted);margin:0">Enter your details to see your personalised diagnostic.</p>
       <form id="cform" novalidate style="display:grid;gap:14px;margin-top:22px">
         <label>First name<input type="text" id="f-name" autocomplete="given-name" required value="${esc(c.name)}"></label>
         <label>Email address<input type="email" id="f-email" autocomplete="email" required value="${esc(c.email)}"></label>
+        <label>Phone number (optional)<input type="tel" id="f-phone" autocomplete="tel" value="${esc(c.phone)}"></label>
         <label>Business name (optional)<input type="text" id="f-company" autocomplete="organization" value="${esc(c.company)}"></label>
         <p id="ferr" role="alert" style="color:#FF8A8A;font-weight:600;margin:0;min-height:1em"></p>
         <div class="nav" style="margin-top:0">
           <button type="button" class="link" id="back">← Back</button>
           <button class="btn btn-primary" type="submit">Show my results</button>
         </div>
-        <p style="font-size:.84rem;color:var(--text-faint);margin:0">We’ll only use your details to send your results and relevant follow-up. Unsubscribe any time.</p>
+        <p style="font-size:.84rem;color:var(--text-faint);margin:0">By continuing you agree that EverythingAI can contact you about your results. We’ll never share your details, and you can ask us to delete them at any time.</p>
       </form>
     </div>`;
   document.getElementById("back").onclick = () => go(state.step - 1);
@@ -670,6 +673,7 @@ function renderContact() {
     e.preventDefault();
     c.name = document.getElementById("f-name").value.trim();
     c.email = document.getElementById("f-email").value.trim();
+    c.phone = document.getElementById("f-phone").value.trim();
     c.company = document.getElementById("f-company").value.trim();
     const err = document.getElementById("ferr");
     if (!c.name) { err.textContent = "Please enter your first name."; return; }
@@ -800,16 +804,26 @@ function renderResults() {
 }
 
 function sendLead(r, biz, leads) {
-  if (!CONFIG.webhookUrl || state.sent) return;
+  if (state.sent || !CONFIG.collectContact) return;
   state.sent = true;
-  const payload = {
-    source: "crm-automation-diagnostic", submittedAt: new Date().toISOString(),
-    firstName: state.contact.name, email: state.contact.email, company: state.contact.company,
-    businessType: biz, monthlyLeads: LEAD_LABELS[leads], score: r.score, band: band(r.score).label,
-    categoryScores: Object.fromEntries(r.cats.map(c => [c.name, c.pct])),
-    answers: SCORED.map(q => ({ question: q.q, answer: q.opts[state.answers[q.id]].t, points: q.opts[state.answers[q.id]].s }))
+  const row = {
+    first_name: state.contact.name, email: state.contact.email,
+    phone: state.contact.phone || null, company: state.contact.company || null,
+    business_type: biz, monthly_leads: LEAD_LABELS[leads], score: r.score, band: band(r.score).label,
+    category_scores: Object.fromEntries(r.cats.map(c => [c.name, c.pct])),
+    answers: SCORED.map(q => ({ question: q.q, answer: q.opts[state.answers[q.id]].t, points: q.opts[state.answers[q.id]].s })),
+    source: "crm-diagnostic"
   };
-  try { fetch(CONFIG.webhookUrl, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) }).catch(() => {}); } catch (e) {}
+  if (CONFIG.supabaseUrl && CONFIG.supabaseAnonKey) {
+    fetch(CONFIG.supabaseUrl + "/rest/v1/leads", {
+      method: "POST", keepalive: true,
+      headers: { "Content-Type": "application/json", apikey: CONFIG.supabaseAnonKey, Authorization: "Bearer " + CONFIG.supabaseAnonKey, Prefer: "return=minimal" },
+      body: JSON.stringify(row)
+    }).catch(() => {});
+  }
+  if (CONFIG.webhookUrl) {
+    try { fetch(CONFIG.webhookUrl, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ ...row, submittedAt: new Date().toISOString() }) }).catch(() => {}); } catch (e) {}
+  }
 }
 
 function go(step) {
